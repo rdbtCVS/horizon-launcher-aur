@@ -28,7 +28,8 @@ export HORIZON_LAUNCHER_NO_SELF_UPDATE=1
 export HORIZON_LAUNCHER_HOME="$test_home/launcher"
 export XDG_DATA_HOME="$test_home/data"
 export HORIZON_HOME="$test_home/game"
-[[ $(pkg/horizon-launcher-bin/usr/lib/horizon-launcher/horizon-launcher --version) == "horizon-launcher $pkgver" ]]
+# The binary reports the tag's version (0.2.109-mirror.4), pkgver drops the dash (0.2.109mirror4).
+[[ $(pkg/horizon-launcher-bin/usr/lib/horizon-launcher/horizon-launcher --version) == "horizon-launcher ${_tag#launcher@}" ]]
 pkg/horizon-launcher-bin/usr/lib/horizon-launcher/horizon-launcher --help >/dev/null
 pkg/horizon-launcher-bin/usr/lib/horizon-launcher/horizon-launcher versions --installed --json
 pkg/horizon-launcher-bin/usr/lib/horizon-launcher/horizon-launcher desktop-entry --remove
