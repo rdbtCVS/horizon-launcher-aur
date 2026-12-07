@@ -1,6 +1,7 @@
 # Horizon launcher for Arch Linux
 
-Community AUR package for [Horizon](https://github.com/horizon-rust/horizon).
+Community AUR package for [Horizon](https://playhorizon.dev)
+([source](https://gitlab.com/horizon-rust/horizon)).
 
 ```sh
 paru -S horizon-launcher-bin

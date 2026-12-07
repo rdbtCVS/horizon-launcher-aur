@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Pin the newest stable launcher release, its assets, checksums and SRCINFO."""
+"""Pin the newest stable launcher release, its assets, checksums and SRCINFO.
+
+Releases come from Horizon's download host: `releases.json` lists official releases and
+`launchers.json` the stopgap `launcher@X.Y.Z-mirror.N` builds made while GitHub hides Horizon.
+"""
 import argparse
 import hashlib
 import json
@@ -12,7 +16,9 @@ from urllib.parse import quote
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-UPSTREAM = "horizon-rust/horizon"
+DOWNLOADS = "https://dl.playhorizon.dev"
+RELEASE_LISTS = ("releases.json", "launchers.json")
+UPSTREAM_RAW = "https://gitlab.com/horizon-rust/horizon/-/raw"
 ASSET = "horizon-launcher-linux-x86_64.tar.gz"
 LOCAL_SOURCES = (
     "horizon-launcher.sh", "horizon-launcher.desktop", "horizon.desktop",
@@ -25,25 +31,42 @@ UPSTREAM_FILES = {
 }
 
 
-def version(tag):
-    match = re.fullmatch(r"launcher(?:-v|@)(\d+)\.(\d+)\.(\d+)", tag)
-    return tuple(map(int, match.groups())) if match else None
+def parse_tag(tag):
+    match = (re.fullmatch(r"launcher@(\d+)\.(\d+)\.(\d+)(?:-mirror\.(\d+))?", tag)
+             or re.fullmatch(r"launcher-v(\d+)\.(\d+)\.(\d+)()", tag))
+    if not match:
+        return None
+    *numbers, mirror = match.groups()
+    return tuple(map(int, numbers)), int(mirror) if mirror else None
+
+
+def mirror_rank(mirror):
+    # A -mirror.N build sorts below the official release of its version, as upstream orders them.
+    return (1, 0) if mirror is None else (0, mirror)
 
 
 def release_key(tag):
-    parsed = version(tag)
+    parsed = parse_tag(tag)
     if parsed is None:
-        raise ValueError("Use a stable tag such as launcher@0.2.1 or launcher-v0.17.0")
+        raise ValueError("Use a stable tag such as launcher@0.2.1, launcher@0.2.1-mirror.1 or launcher-v0.17.0")
     # Upstream reset 0.17.0 to 0.2.0 when switching to launcher@ tags.
-    return (1 if tag.startswith("launcher@") else 0, parsed)
+    return (1 if tag.startswith("launcher@") else 0, parsed[0], mirror_rank(parsed[1]))
+
+
+def pkgver(tag):
+    numbers, mirror = parse_tag(tag)
+    # pacman sorts 0.2.109mirror4 after 0.2.108 and before 0.2.109.
+    return ".".join(map(str, numbers)) + (f"mirror{mirror}" if mirror is not None else "")
 
 
 def package_key(text):
-    current = re.search(r"^pkgver=(\d+\.\d+\.\d+)$", text, re.M)
+    current = re.search(r"^pkgver=(\d+)\.(\d+)\.(\d+)(?:mirror(\d+))?$", text, re.M)
     if not current:
         raise ValueError("Unsupported PKGBUILD version field")
     epoch = re.search(r"^epoch=(\d+)$", text, re.M)
-    return (int(epoch[1]) if epoch else 0, tuple(map(int, current[1].split("."))))
+    *numbers, mirror = current.groups()
+    return (int(epoch[1]) if epoch else 0, tuple(map(int, numbers)),
+            mirror_rank(int(mirror) if mirror else None))
 
 
 def is_newer(text, tag):
@@ -54,56 +77,69 @@ def is_newer(text, tag):
 
 
 def newest_release(releases):
-    stable = [r for r in releases if version(r["tag_name"]) is not None
+    stable = [r for r in releases if parse_tag(r["tag_name"]) is not None
               and not r.get("draft") and not r.get("prerelease")]
     if not stable:
-        raise ValueError("No stable launcher@X.Y.Z or launcher-vX.Y.Z release found")
+        raise ValueError("No stable launcher@X.Y.Z, launcher@X.Y.Z-mirror.N or launcher-vX.Y.Z release found")
     return max(stable, key=lambda r: release_key(r["tag_name"]))
 
 
 def fetch(url):
-    headers = {"User-Agent": "horizon-launcher-aur", "Accept": "application/vnd.github+json"}
+    headers = {"User-Agent": "horizon-launcher-aur"}
+    # Only the packaging repository itself is read through GitHub's API (watch.py).
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token and url.startswith("https://api.github.com/"):
+        headers["Accept"] = "application/vnd.github+json"
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
 
 
+def release_url(tag, name):
+    return f"{DOWNLOADS}/{quote(tag, safe='')}/{name}"
+
+
 def find_release(tag=None):
-    base = f"https://api.github.com/repos/{UPSTREAM}/releases"
     if tag:
         release_key(tag)
-        release = json.loads(fetch(f"{base}/tags/{quote(tag, safe='')}"))
-        return newest_release([release])
-    releases = []
-    for page in range(1, 51):
-        batch = json.loads(fetch(f"{base}?per_page=100&page={page}"))
-        releases.extend(batch)
-        if len(batch) < 100:
-            return newest_release(releases)
-    raise ValueError("Release catalog exceeded 50 pages; use --tag explicitly")
+    releases = [release for name in RELEASE_LISTS
+                for release in json.loads(fetch(f"{DOWNLOADS}/{name}"))]
+    if tag:
+        releases = [release for release in releases if release["tag_name"] == tag]
+        if not releases:
+            raise ValueError(f"{tag} is not listed on {DOWNLOADS}")
+    return newest_release(releases)
 
 
 def checked_asset(release):
+    tag = release["tag_name"]
     asset = next((a for a in release["assets"] if a["name"] == ASSET), None)
     if asset is None:
-        raise ValueError(f"{release['tag_name']} has no {ASSET}; publication may still be in progress")
-    expected_url = f"https://github.com/{UPSTREAM}/releases/download/{quote(release['tag_name'], safe='')}/{ASSET}"
-    if asset["browser_download_url"] != expected_url:
+        raise ValueError(f"{tag} has no {ASSET}; publication may still be in progress")
+    expected_url = release_url(tag, ASSET)
+    if asset.get("browser_download_url", expected_url) != expected_url:
         raise ValueError("Unexpected release download URL")
+    sums = fetch(release_url(tag, "SHA256SUMS")).decode()
+    published = next((line.split()[0] for line in sums.splitlines()
+                      if line.split()[1:] == [ASSET]), None)
+    if published is None:
+        raise ValueError(f"{tag}'s SHA256SUMS does not list {ASSET}")
     data = fetch(expected_url)
     digest = hashlib.sha256(data).hexdigest()
-    published = asset.get("digest")
-    if published and published != f"sha256:{digest}":
-        raise ValueError("Downloaded archive differs from GitHub's published digest")
+    if published != digest:
+        raise ValueError("Downloaded archive differs from the release's SHA256SUMS")
     return data, digest
+
+
+def upstream_ref(tag):
+    # Mirror builds have no tag in the GitLab repository.
+    return "main" if parse_tag(tag)[1] is not None else tag
 
 
 def updated_pkgbuild(text, tag, checksums):
     if is_newer(text, tag):
-        text = re.sub(r"^pkgver=.*$", f"pkgver={'.'.join(map(str, version(tag)))}", text, flags=re.M)
+        text = re.sub(r"^pkgver=.*$", f"pkgver={pkgver(tag)}", text, flags=re.M)
         text = re.sub(r"^pkgrel=.*$", "pkgrel=1", text, flags=re.M)
     if release_key(tag)[0] == 1:
         if re.search(r"^epoch=", text, re.M):
@@ -114,7 +150,6 @@ def updated_pkgbuild(text, tag, checksums):
         text = re.sub(r"^_tag=.*$", f"_tag={tag}", text, flags=re.M)
     else:
         text = re.sub(r"^(pkgrel=.*)$", rf"\1\n_tag={tag}", text, flags=re.M)
-    text = text.replace("releases/download/launcher-v${pkgver}/", "releases/download/${_tag}/")
     sums = "sha256sums=(\n" + "".join(f"    '{s}'\n" for s in checksums) + ")"
     text, count = re.subn(r"^sha256sums=\(.*?^\)", sums, text, flags=re.M | re.S)
     if count != 1:
@@ -127,7 +162,7 @@ def release_status(text, release):
     newer = is_newer(text, tag)
     ready = any(asset["name"] == ASSET for asset in release.get("assets", []))
     return {
-        "current": ".".join(map(str, package_key(text)[1])),
+        "current": re.search(r"^pkgver=(.*)$", text, re.M)[1],
         "tag": tag,
         "changed": newer and ready,
         "status": "update-available" if newer and ready else
@@ -159,7 +194,7 @@ def main():
     archive, digest = checked_asset(release)
     # Fetch everything before changing the package so partial publication cannot
     # leave a mixture of release versions on disk.
-    resources = {name: fetch(f"https://raw.githubusercontent.com/{UPSTREAM}/{tag}/{path}")
+    resources = {name: fetch(f"{UPSTREAM_RAW}/{upstream_ref(tag)}/{path}")
                  for name, path in UPSTREAM_FILES.items()}
     checksums = [digest] + [hashlib.sha256(resources.get(name, (ROOT / name).read_bytes())).hexdigest()
                             for name in LOCAL_SOURCES]
@@ -171,8 +206,7 @@ def main():
     with tempfile.NamedTemporaryFile(dir=ROOT, delete=False) as temp:
         temp.write(archive)
         archive_temp = Path(temp.name)
-    archive_version = ".".join(map(str, version(tag)))
-    archive_temp.replace(ROOT / f"horizon-launcher-{archive_version}-linux-x86_64.tar.gz")
+    archive_temp.replace(ROOT / f"horizon-launcher-{pkgver(tag)}-linux-x86_64.tar.gz")
     result = subprocess.run(["makepkg", "--printsrcinfo"], cwd=ROOT, check=True, capture_output=True, text=True)
     (ROOT / ".SRCINFO").write_text(result.stdout)
     print(f"Pinned {tag}, SHA-256 {digest}")

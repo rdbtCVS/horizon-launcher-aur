@@ -19,13 +19,6 @@ API = "https://api.github.com"
 MAX_FAILURES = 30
 
 
-def newest_recent_release():
-    # A new launcher release is among the newest on the first page; update.yml
-    # still reads the whole catalog before it packages anything.
-    releases = json.loads(update.fetch(f"{API}/repos/{update.UPSTREAM}/releases?per_page=100"))
-    return update.newest_release(releases)
-
-
 def packaged_pkgbuild(repo):
     content = json.loads(update.fetch(f"{API}/repos/{repo}/contents/PKGBUILD?ref=main"))
     return base64.b64decode(content["content"]).decode()
@@ -50,7 +43,7 @@ class Watch:
         self.started = set()  # tags this watch already handed to update.yml
 
     def poll(self):
-        release = newest_recent_release()
+        release = update.find_release()
         tag = release["tag_name"]
         if tag == self.packaged or tag in self.started:
             return
