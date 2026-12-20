@@ -9,8 +9,7 @@ import update
 import watch
 
 REPO = "owner/horizon-launcher-aur"
-RELEASES = "https://dl.playhorizon.dev/releases.json"
-MIRROR = "https://dl.playhorizon.dev/launchers.json"
+RELEASES = update.RELEASES_API
 PKGBUILD = f"https://api.github.com/repos/{REPO}/contents/PKGBUILD?ref=main"
 
 
@@ -26,8 +25,6 @@ class WatchTests(unittest.TestCase):
         self.urls.append(url)
         if url == RELEASES:
             return json.dumps(self.releases).encode()
-        if url == MIRROR:
-            return b"[]"
         if url == PKGBUILD:
             return json.dumps({"content": base64.b64encode(self.pkgbuild.encode()).decode()}).encode()
         raise AssertionError(url)
@@ -49,7 +46,7 @@ class WatchTests(unittest.TestCase):
             self.urls.clear()
             self.poll(watcher, dispatch)
             dispatch.assert_called_once()
-            self.assertEqual(self.urls, [RELEASES, MIRROR])
+            self.assertEqual(self.urls, [RELEASES])
 
     def test_packaged_release_is_not_rechecked(self):
         self.pkgbuild = "epoch=1\npkgver=0.2.31\n"
@@ -59,7 +56,7 @@ class WatchTests(unittest.TestCase):
             self.poll(watcher, dispatch)
             self.poll(watcher, dispatch)
             dispatch.assert_not_called()
-        self.assertEqual(self.urls, [RELEASES, MIRROR, PKGBUILD, RELEASES, MIRROR])
+        self.assertEqual(self.urls, [RELEASES, PKGBUILD, RELEASES])
 
     def test_newer_release_after_packaging_starts_update(self):
         self.pkgbuild = "epoch=1\npkgver=0.2.31\n"

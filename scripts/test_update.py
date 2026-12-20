@@ -29,17 +29,14 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(update.newest_release(releases)["tag_name"], "launcher@0.2.10")
 
     def lists(self, official, mirror):
-        return lambda url: update.json.dumps({
-            "https://dl.playhorizon.dev/releases.json": official,
-            "https://dl.playhorizon.dev/launchers.json": mirror,
-        }[url])
+        return lambda url: update.json.dumps({update.RELEASES_API: official + mirror}[url])
 
     def test_explicit_new_tag(self):
         release = self.release("launcher@0.2.1", assets=[])
         newer = self.release("launcher@0.2.2", assets=[])
         with patch.object(update, "fetch", self.lists([newer, release], [])):
             self.assertEqual(update.find_release("launcher@0.2.1"), release)
-            with self.assertRaisesRegex(ValueError, "not listed"):
+            with self.assertRaisesRegex(ValueError, "not among"):
                 update.find_release("launcher@0.2.3")
         for tag in ("v0.2.1", "launcher@0.2.1-rc1", "launcher-v0.2.1-mirror.1"):
             with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "stable tag"):
@@ -100,12 +97,12 @@ class UpdateTests(unittest.TestCase):
             update.checked_asset(self.release("launcher-v0.2.0", assets=[]))
 
     def downloads(self, files):
-        base = "https://dl.playhorizon.dev/launcher%400.2.1/"
+        base = "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.1/"
         return lambda url: files[url.removeprefix(base)]
 
     def test_new_tag_asset_uses_encoded_download_url(self):
         data = b"launcher archive"
-        url = "https://dl.playhorizon.dev/launcher%400.2.1/horizon-launcher-linux-x86_64.tar.gz"
+        url = "https://github.com/horizon-rust/horizon/releases/download/launcher%400.2.1/horizon-launcher-linux-x86_64.tar.gz"
         digest = update.hashlib.sha256(data).hexdigest()
         sums = f"{'0' * 64}  horizon-launcher-setup.exe\n{digest}  {update.ASSET}\n".encode()
         release = self.release("launcher@0.2.1", assets=[{"name": update.ASSET, "browser_download_url": url}])

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Pin the newest stable launcher release, its assets, checksums and SRCINFO.
 
-Releases come from Horizon's download host: `releases.json` lists official releases and
-`launchers.json` the stopgap `launcher@X.Y.Z-mirror.N` builds made while GitHub hides Horizon.
+Releases come from the GitHub releases of horizon-rust/horizon.
 """
 import argparse
 import hashlib
@@ -16,9 +15,10 @@ from urllib.parse import quote
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
-DOWNLOADS = "https://dl.playhorizon.dev"
-RELEASE_LISTS = ("releases.json", "launchers.json")
-UPSTREAM_RAW = "https://gitlab.com/horizon-rust/horizon/-/raw"
+REPO = "horizon-rust/horizon"
+DOWNLOADS = f"https://github.com/{REPO}/releases/download"
+RELEASES_API = f"https://api.github.com/repos/{REPO}/releases?per_page=100"
+UPSTREAM_RAW = f"https://raw.githubusercontent.com/{REPO}"
 ASSET = "horizon-launcher-linux-x86_64.tar.gz"
 LOCAL_SOURCES = (
     "horizon-launcher.sh", "horizon-launcher.desktop", "horizon.desktop",
@@ -103,12 +103,11 @@ def release_url(tag, name):
 def find_release(tag=None):
     if tag:
         release_key(tag)
-    releases = [release for name in RELEASE_LISTS
-                for release in json.loads(fetch(f"{DOWNLOADS}/{name}"))]
+    releases = json.loads(fetch(RELEASES_API))
     if tag:
         releases = [release for release in releases if release["tag_name"] == tag]
         if not releases:
-            raise ValueError(f"{tag} is not listed on {DOWNLOADS}")
+            raise ValueError(f"{tag} is not among the latest releases of {REPO}")
     return newest_release(releases)
 
 
@@ -194,7 +193,7 @@ def main():
     archive, digest = checked_asset(release)
     # Fetch everything before changing the package so partial publication cannot
     # leave a mixture of release versions on disk.
-    resources = {name: fetch(f"{UPSTREAM_RAW}/{upstream_ref(tag)}/{path}")
+    resources = {name: fetch(f"{UPSTREAM_RAW}/{quote(upstream_ref(tag), safe='')}/{path}")
                  for name, path in UPSTREAM_FILES.items()}
     checksums = [digest] + [hashlib.sha256(resources.get(name, (ROOT / name).read_bytes())).hexdigest()
                             for name in LOCAL_SOURCES]

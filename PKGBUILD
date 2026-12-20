@@ -20,7 +20,7 @@ optdepends=('jdk25-openjdk: Java 25 JDK for preparing game resources'
 provides=("horizon-launcher=$pkgver")
 conflicts=('horizon-launcher')
 options=('!strip' '!debug')
-source=("horizon-launcher-${pkgver}-linux-x86_64.tar.gz::https://dl.playhorizon.dev/${_tag}/horizon-launcher-linux-x86_64.tar.gz"
+source=("horizon-launcher-${pkgver}-linux-x86_64.tar.gz::https://github.com/horizon-rust/horizon/releases/download/${_tag}/horizon-launcher-linux-x86_64.tar.gz"
         'horizon-launcher.sh'
         'horizon-launcher.desktop'
         'horizon.desktop'
